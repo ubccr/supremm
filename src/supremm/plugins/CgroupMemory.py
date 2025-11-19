@@ -23,7 +23,16 @@ class CgroupMemory(Plugin):
         if job.acct['resource_manager'] == 'pbs':
             self._expectedcgroup = "/torque/{0}".format(job.job_id)
         elif job.acct['resource_manager'] == 'slurm':
-            self._expectedcgroup = "/slurm/uid_{0}/job_{1}".format(job.acct['uid'], job.job_id)
+            self._job_component = "/job_{0}".format(job.job_id)
+            # Pre-compile regexes for common Slurm layouts:
+            self._cgroup_patterns = [
+                # cgroup v1: /slurm/uid_<uid>/job_<jobid>[/...]
+                re.compile(r"/slurm/uid_[0-9]+{job}(?:/|$)".format(job=re.escape(self._job_component))),
+                # cgroup v2 (systemd): /system.slice/slurmstepd.scope/job_<jobid>[/...]
+                re.compile(r"/system\.slice/slurmstepd\.scope{job}(?:/|$)".format(job=re.escape(self._job_component))),
+                # Fallback: anywhere the exact /job_<jobid> path appears
+                re.compile(r"{job}(?:/|$)".format(job=re.escape(self._job_component))),
+            ]
         else:
             raise NotApplicableError
 
@@ -46,7 +55,7 @@ class CgroupMemory(Plugin):
         try:
             dataidx = None
             for idx, desc in enumerate(description[0][1]):
-                if re.match(r"^" + re.escape(self._expectedcgroup) + r"($|\.)", desc):
+                if any(pat.search(desc) for pat in self._cgroup_patterns):
                     dataidx = idx
                     break
             # No cgroup info at this datapoint
